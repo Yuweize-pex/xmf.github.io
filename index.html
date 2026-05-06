@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>你画我猜 - 完整版</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 20px; background: #2c3e50; color: #ecf0f1; }
+        .container { max-width: 1500px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 20px; }
+        .game-area { flex: 3; min-width: 500px; background: #34495e; border-radius: 12px; padding: 20px; }
+        .sidebar { flex: 1.2; min-width: 280px; background: #3a546d; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+        canvas { background: white; border-radius: 8px; cursor: crosshair; width: 100%; height: auto; border: 2px solid #1abc9c; touch-action: none; }
+        .tools, .settings-panel { margin-top: 15px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        button, input, select { padding: 8px 12px; border: none; border-radius: 25px; background: #ecf0f1; cursor: pointer; font-weight: bold; font-size: 14px; }
+        button { background: #1abc9c; color: white; }
+        button.danger { background: #e74c3c; }
+        button.warning { background: #f39c12; }
+        .chat-box { background: #ecf0f1; border-radius: 12px; height: 300px; display: flex; flex-direction: column; overflow: hidden; color: #2c3e50; }
+        .messages { flex: 1; overflow-y: auto; padding: 10px; font-size: 14px; }
+        .message-input { display: flex; padding: 10px; background: #bdc3c7; }
+        .message-input input { flex: 1; border-radius: 20px; margin-right: 8px; background: white; }
+        .players { background: #1e2a36; border-radius: 12px; padding: 10px; }
+        .player-list { list-style: none; padding: 0; margin: 0; max-height: 200px; overflow-y: auto; }
+        .player-list li { padding: 5px; border-bottom: 1px solid #3a546d; display: flex; justify-content: space-between; align-items: center; }
+        .word-hint, .timer { display: inline-block; padding: 8px 20px; border-radius: 40px; margin-top: 10px; font-weight: bold; }
+        .word-hint { background: #f39c12; }
+        .timer { background: #e67e22; margin-left: 10px; }
+        .join-screen { position: fixed; top:0; left:0; width:100%; height:100%; background: #2c3e50; display: flex; justify-content: center; align-items: center; z-index: 1000; }
+        .join-card { background: #34495e; padding: 30px; border-radius: 20px; width: 300px; text-align: center; }
+        .join-card input { width: 100%; margin: 10px 0; border-radius: 8px; }
+        .creator-badge { background: gold; color: #2c3e50; border-radius: 12px; padding: 2px 8px; font-size: 12px; margin-left: 5px; }
+        .kick-btn { background: #e74c3c; color: white; border: none; border-radius: 20px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+        .settings-group { background: #2c3e50; padding: 12px; border-radius: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+        hr { border-color: #5d6e7e; }
+        @media (max-width: 800px) { .game-area { min-width: 300px; } .container { flex-direction: column; } }
+    </style>
+    <script src="/socket.io/socket.io.js"></script>
+</head>
+<body>
+<div id="joinScreen" class="join-screen">
+    <div class="join-card">
+        <h2>🎨 你画我猜</h2>
+        <input type="text" id="nicknameInput" placeholder="昵称" autocomplete="off">
+        <input type="text" id="roomInput" placeholder="房间号" autocomplete="off">
+        <button id="joinBtn">加入房间</button>
+    </div>
+</div>
+
+<div id="gameUI" style="display: none;">
+    <div class="container">
+        <div class="game-area">
+            <canvas id="drawCanvas" width="800" height="500"></canvas>
+            <div class="tools">
+                <button id="penBtn">✏️画笔</button>
+                <button id="eraserBtn">🧽橡皮</button>
+                <button id="clearBtn" class="danger">🗑️清空</button>
+                <label>🎨颜色: <input type="color" id="colorPicker" value="#000000"></label>
+                <label>📏粗细: <input type="range" id="brushSize" min="1" max="30" value="5"></label>
+                <button id="startGameBtn" class="warning">🎮开始游戏</button>
+            </div>
+            <div>
+                <span id="wordDisplay" class="word-hint">🎭 等待开始</span>
+                <span id="timerDisplay" class="timer">⏱️ --</span>
+            </div>
+        </div>
+
+        <div class="sidebar">
+            <div class="players">
+                <h3>👥 得分榜</h3>
+                <ul id="playerList" class="player-list"></ul>
+            </div>
+
+            <!-- 房主控制面板 -->
+            <div id="adminPanel" style="display: none; background: #2c3e50; border-radius: 12px; padding: 12px;">
+                <h4>⚙️ 房主设置</h4>
+                <div class="settings-group">
+                    <label>回合时间: <input type="number" id="setRoundTime" min="30" max="120" value="60">秒</label>
+                    <label>猜中得分: <input type="number" id="setGuessScore" min="5" max="30" value="10"></label>
+                    <label>绘画者每猜中得分: <input type="number" id="setDrawerScore" min="1" max="20" value="5"></label>
+                    <label>胜利分数: <input type="number" id="setWinScore" min="30" max="200" value="50"></label>
+                    <button id="applySettingsBtn">应用设置</button>
+                </div>
+                <div class="settings-group">
+                    <input type="text" id="newWordInput" placeholder="添加新词">
+                    <button id="addWordBtn">➕添加词</button>
+                    <button id="forceChangeWordBtn" class="warning">🔄强制换词</button>
+                </div>
+                <div class="settings-group">
+                    <select id="kickSelect" style="background:white;color:black;">
+                        <option>选择玩家踢出</option>
+                    </select>
+                    <button id="kickBtn" class="danger">踢出玩家</button>
+                </div>
+            </div>
+
+            <div class="chat-box">
+                <div id="messages" class="messages"></div>
+                <div class="message-input">
+                    <input type="text" id="chatInput" placeholder="输入猜测或聊天...">
+                    <button id="sendMsgBtn">发送</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let socket, currentRoom, nickname, isCreator = false;
+    let isDrawing = false, lastX = 0, lastY = 0;
+    const canvas = document.getElementById('drawCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 800; canvas.height = 500;
+    ctx.fillStyle = 'white'; ctx.fillRect(0,0,800,500);
+
+    function getMousePos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        let clientX, clientY;
+        if (e.touches) { clientX = e.touches[0].clientX; clientY = e.touches[0].clientY; }
+        else { clientX = e.clientX; clientY = e.clientY; }
+        let x = (clientX - rect.left) * scaleX;
+        let y = (clientY - rect.top) * scaleY;
+        x = Math.min(Math.max(0,x), canvas.width);
+        y = Math.min(Math.max(0,y), canvas.height);
+        return {x,y};
+    }
+    function startDrawing(e) { isDrawing=true; let pos=getMousePos(e); lastX=pos.x; lastY=pos.y; ctx.beginPath(); ctx.moveTo(lastX,lastY); ctx.lineTo(lastX,lastY); ctx.stroke(); }
+    function draw(e) { if(!isDrawing) return; e.preventDefault(); let pos=getMousePos(e); let x=pos.x, y=pos.y; ctx.beginPath(); ctx.moveTo(lastX,lastY); ctx.lineTo(x,y); ctx.strokeStyle=document.getElementById('colorPicker').value; ctx.lineWidth=document.getElementById('brushSize').value; ctx.lineCap='round'; ctx.stroke(); if(socket) socket.emit('draw',{type:'line',x0:lastX,y0:lastY,x1:x,y1:y,color:document.getElementById('colorPicker').value,size:document.getElementById('brushSize').value}); lastX=x; lastY=y; }
+    function stopDrawing() { isDrawing=false; }
+    canvas.addEventListener('mousedown',startDrawing); canvas.addEventListener('mousemove',draw); canvas.addEventListener('mouseup',stopDrawing); canvas.addEventListener('mouseleave',stopDrawing);
+    canvas.addEventListener('touchstart',startDrawing); canvas.addEventListener('touchmove',(e)=>{e.preventDefault(); draw(e);}); canvas.addEventListener('touchend',stopDrawing);
+    document.getElementById('penBtn').onclick = ()=> document.getElementById('colorPicker').value='#000000';
+    document.getElementById('eraserBtn').onclick = ()=> document.getElementById('colorPicker').value='#ffffff';
+    document.getElementById('clearBtn').onclick = ()=>{ ctx.fillStyle='white'; ctx.fillRect(0,0,canvas.width,canvas.height); if(socket) socket.emit('draw',{type:'clear'}); };
+
+    document.getElementById('joinBtn').onclick = ()=>{
+        let nick = document.getElementById('nicknameInput').value.trim();
+        let room = document.getElementById('roomInput').value.trim();
+        if(!nick || !room) return alert('请填写昵称和房间号');
+        nickname = nick; currentRoom = room;
+        socket = io();
+        socket.on('connect',()=> socket.emit('joinRoom',{roomId:currentRoom,nickname}));
+        document.getElementById('joinScreen').style.display='none';
+        document.getElementById('gameUI').style.display='block';
+
+        socket.on('roomInfo', ({isCreator:creator, settings})=>{
+            isCreator = creator;
+            document.getElementById('adminPanel').style.display = isCreator ? 'block' : 'none';
+            if(!isCreator) document.getElementById('startGameBtn').disabled = true;
+            else document.getElementById('startGameBtn').disabled = false;
+            document.getElementById('setRoundTime').value = settings.roundTime;
+            document.getElementById('setGuessScore').value = settings.guessScore;
+            document.getElementById('setDrawerScore').value = settings.drawerScorePerGuess;
+            document.getElementById('setWinScore').value = settings.winScore;
+        });
+
+        socket.on('roomPlayers', (players)=>{
+            const list = document.getElementById('playerList');
+            list.innerHTML = '';
+            const kickSelect = document.getElementById('kickSelect');
+            kickSelect.innerHTML = '<option>选择玩家踢出</option>';
+            players.forEach(p => {
+                const li = document.createElement('li');
+                let badge = p.isCreator ? '<span class="creator-badge">👑房主</span>' : '';
+                let kickBtn = '';
+                if(isCreator && !p.isCreator && p.id !== socket.id){
+                    kickBtn = `<button class="kick-btn" data-id="${p.id}">踢出</button>`;
+                }
+                li.innerHTML = `<span>${p.nickname} ${badge}</span><span>⭐ ${p.score} ${kickBtn}</span>`;
+                list.appendChild(li);
+                if(kickBtn){
+                    li.querySelector('.kick-btn').onclick = ()=> socket.emit('kickPlayer', p.id);
+                }
+                if(isCreator && !p.isCreator){
+                    let opt = document.createElement('option');
+                    opt.value = p.id;
+                    opt.textContent = p.nickname;
+                    kickSelect.appendChild(opt);
+                }
+            });
+        });
+
+        socket.on('draw', (data)=>{
+            if(data.type==='line'){
+                ctx.beginPath(); ctx.moveTo(data.x0,data.y0); ctx.lineTo(data.x1,data.y1);
+                ctx.strokeStyle=data.color; ctx.lineWidth=data.size; ctx.stroke();
+            } else if(data.type==='clear'){ ctx.fillStyle='white'; ctx.fillRect(0,0,canvas.width,canvas.height); }
+        });
+
+        function addMessage(text, color='#2c3e50'){ 
+            let div=document.getElementById('messages'); 
+            let p=document.createElement('div'); 
+            p.style.color=color; 
+            p.innerText=text; 
+            div.appendChild(p); 
+            div.scrollTop=div.scrollHeight; 
+        }
+        socket.on('chatMessage', (data)=>{ addMessage(`${data.nickname}: ${data.msg}`); });
+        socket.on('gameMessage', (msg)=>{ addMessage(msg, '#e67e22'); });
+        socket.on('roundStart',({drawerNickname,timeLimit})=>{ document.getElementById('wordDisplay').innerHTML=`🎨 绘画者: ${drawerNickname}`; document.getElementById('timerDisplay').innerHTML=`⏱️ ${timeLimit}s`; });
+        socket.on('yourWord',(word)=>{ if(word!=='???') document.getElementById('wordDisplay').innerHTML=`🎨 你要画: ${word}`; });
+        socket.on('timerUpdate',(t)=>{ document.getElementById('timerDisplay').innerHTML=`⏱️ ${t}s`; });
+        socket.on('roundEnd',({reason,word})=>{ document.getElementById('wordDisplay').innerHTML=`🎭 结束: ${reason}，答案: ${word}`; document.getElementById('timerDisplay').innerHTML=`⏱️ --`; });
+        socket.on('gameOver',({winner,finalScores})=>{ addMessage(`🏆 游戏结束！胜者: ${winner} 🏆`, 'gold'); });
+        socket.on('settingsUpdated',(settings)=>{ addMessage('⚙️ 房主更新了游戏设置'); });
+        socket.on('kicked',(msg)=>{ alert(msg); location.reload(); });
+
+        document.getElementById('startGameBtn').onclick = ()=>{ if(isCreator) socket.emit('startGame', currentRoom); else alert('只有房主可开始'); };
+        document.getElementById('applySettingsBtn').onclick = ()=>{
+            let newSet = {
+                roundTime: parseInt(document.getElementById('setRoundTime').value),
+                guessScore: parseInt(document.getElementById('setGuessScore').value),
+                drawerScorePerGuess: parseInt(document.getElementById('setDrawerScore').value),
+                winScore: parseInt(document.getElementById('setWinScore').value)
+            };
+            socket.emit('updateSettings', newSet);
+        };
+        document.getElementById('addWordBtn').onclick = ()=>{
+            let word = document.getElementById('newWordInput').value.trim();
+            if(word) socket.emit('addWord', word);
+            document.getElementById('newWordInput').value = '';
+        };
+        document.getElementById('forceChangeWordBtn').onclick = ()=>{ socket.emit('forceChangeWord'); };
+        document.getElementById('kickBtn').onclick = ()=>{
+            let targetId = document.getElementById('kickSelect').value;
+            if(targetId && targetId !== '选择玩家踢出') socket.emit('kickPlayer', targetId);
+        };
+    };
+
+    document.getElementById('sendMsgBtn').onclick = ()=>{
+        let input = document.getElementById('chatInput');
+        let msg = input.value.trim();
+        if(msg) socket.emit('chatMessage', msg);
+        input.value = '';
+    };
+    document.getElementById('chatInput').addEventListener('keypress', (e)=>{ if(e.key==='Enter') document.getElementById('sendMsgBtn').click(); });
+</script>
+</body>
+</html>
